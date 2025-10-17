@@ -8,9 +8,10 @@ import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { Textarea } from "@/components/ui/textarea"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
-import { useGroups } from "@/src/hooks/useApi"
+import { useGroups, useTeam } from "@/src/hooks/useApi"
 import { useEffect, useState } from "react"
 import { toast } from "react-toastify"
+import { LoadingSpinner } from "@/src/components/common/LoadingSpinner"
 
 interface TeamFormProps {
   onSuccess?: () => void
@@ -38,6 +39,14 @@ export function TeamForm({ onSuccess, onCancel, editingTeam }: TeamFormProps) {
   
   const isEditing = !!editingTeam
   
+  // Fetch team details if editing
+  const { data: teamDetailsResponse, isLoading: isLoadingTeam } = useTeam(
+    editingTeam?.id || 0
+  )
+  
+  // Get team details from API or props
+  const teamDetails = teamDetailsResponse?.data || editingTeam
+  
   const {
     register,
     handleSubmit,
@@ -45,7 +54,7 @@ export function TeamForm({ onSuccess, onCancel, editingTeam }: TeamFormProps) {
     reset,
     setValue,
     watch,
-  } = useForm<CreateTeamInput>({
+  } = useForm<CreateTeamInput | UpdateTeamInput>({
     resolver: zodResolver(isEditing ? updateTeamSchema : createTeamSchema),
     defaultValues: {
       group_id: editingTeam?.group_id || 0,
@@ -57,24 +66,43 @@ export function TeamForm({ onSuccess, onCancel, editingTeam }: TeamFormProps) {
   })
 
   const selectedGroupId = watch("group_id")
+  const selectedType = watch("type")
 
   // Available groups for selection
   const groups = groupsResponse?.data || []
 
+  // Update form when team details are loaded
   useEffect(() => {
-    if (editingTeam) {
-      setValue("group_id", editingTeam.group_id)
-      setValue("name", editingTeam.name)
-      setValue("type", editingTeam.type)
-      setValue("description", editingTeam.description)
-      setValue("logo_url", editingTeam.logo_url)
+    if (teamDetails) {
+      console.log("Setting form values from team details:", teamDetails)
+      setValue("group_id", teamDetails.group_id)
+      setValue("name", teamDetails.name)
+      
+      // Convert backend enum to frontend value
+      let teamType = teamDetails.type.toLowerCase()
+      if (teamType === "class" || teamType === "lecturer" || teamType === "guest") {
+        setValue("type", teamType as "class" | "lecturer" | "guest")
+      } else {
+        // Handle case when backend returns uppercase enum names
+        if (teamType === "CLASS" || teamType === "LECTURER" || teamType === "GUEST") {
+          const normalizedType = teamType.toLowerCase() as "class" | "lecturer" | "guest"
+          setValue("type", normalizedType)
+        }
+      }
+      
+      setValue("description", teamDetails.description || "")
+      setValue("logo_url", teamDetails.logo_url || "")
     }
-  }, [editingTeam, setValue])
+  }, [teamDetails, setValue])
 
-  const onSubmit = async (data: CreateTeamInput) => {
+  const onSubmit = async (data: CreateTeamInput | UpdateTeamInput) => {
+    console.log("Form submitted with data:", data);
+    console.log("Is editing:", isEditing);
+    console.log("Editing team:", editingTeam);
+    
     setIsSubmitting(true)
     try {
-      // Try sending the enum name directly as a string
+      // Convert type to uppercase for backend enum
       const processedData = {
         ...data,
         // Send the enum name directly (CLASS, LECTURER, GUEST)
@@ -83,30 +111,54 @@ export function TeamForm({ onSuccess, onCancel, editingTeam }: TeamFormProps) {
               data.type === "guest" ? "GUEST" : data.type
       }
       
-      console.log("Sending team data:", JSON.stringify(processedData, null, 2));
+      console.log("Processed team data:", JSON.stringify(processedData, null, 2));
       
       if (isEditing && editingTeam) {
-        // Direct fetch for update to ensure correct format
-        const response = await fetch(`https://live-code-be.ript.vn/api/v1/teams-tournament/${editingTeam.id}`, {
-          method: 'PUT',
-          headers: {
-            'Accept': 'application/json',
-            'Content-Type': 'application/json',
-          },
-          body: JSON.stringify({
-            ...processedData,
-            id: editingTeam.id,
-          })
-        });
+        // Add ID for update
+        const updateData = {
+          ...processedData,
+          id: editingTeam.id,
+        };
         
-        if (!response.ok) {
-          const errorData = await response.json();
-          throw new Error(errorData.detail || 'Failed to update team');
+        console.log("EDITING MODE ACTIVE - Sending PUT request with data:", JSON.stringify(updateData, null, 2));
+        
+        try {
+          // Use direct fetch for update
+          const response = await fetch(`https://live-code-be.ript.vn/api/v1/teams-tournament`, {
+            method: 'PUT',
+            headers: {
+              'Accept': 'application/json',
+              'Content-Type': 'application/json',
+            },
+            body: JSON.stringify(updateData)
+          });
+          
+          console.log("PUT response status:", response.status);
+          
+          if (!response.ok) {
+            const errorData = await response.json();
+            console.error("Update team error:", errorData);
+            throw new Error(errorData.detail || errorData.message || 'Failed to update team');
+          }
+          
+          const result = await response.json();
+          console.log("Update team success:", result);
+          toast.success("Cập nhật đội bóng thành công!");
+          
+          // Call success callback
+          console.log("Calling onSuccess callback after update");
+          reset();
+          if (onSuccess) {
+            onSuccess();
+          }
+        } catch (error) {
+          console.error("Error during PUT request:", error);
+          toast.error("Lỗi khi gửi yêu cầu cập nhật: " + (error instanceof Error ? error.message : String(error)));
         }
-        
-        toast.success("Cập nhật đội bóng thành công!");
       } else {
-        // Direct fetch for create to ensure correct format
+        // Direct fetch for create
+        console.log("Sending POST request with data:", JSON.stringify(processedData, null, 2));
+        
         const response = await fetch('https://live-code-be.ript.vn/api/v1/teams-tournament', {
           method: 'POST',
           headers: {
@@ -116,16 +168,25 @@ export function TeamForm({ onSuccess, onCancel, editingTeam }: TeamFormProps) {
           body: JSON.stringify(processedData)
         });
         
+        console.log("POST response status:", response.status);
+        
         if (!response.ok) {
           const errorData = await response.json();
-          throw new Error(errorData.detail || 'Failed to create team');
+          console.error("Create team error:", errorData);
+          throw new Error(errorData.detail || errorData.message || 'Failed to create team');
         }
         
+        const result = await response.json();
+        console.log("Create team success:", result);
         toast.success("Tạo đội bóng thành công!");
+        
+        // Call success callback
+        console.log("Calling onSuccess callback after create");
+        reset();
+        if (onSuccess) {
+          onSuccess();
+        }
       }
-      
-      reset()
-      onSuccess?.()
     } catch (error) {
       console.error("Failed to save team:", error);
       toast.error(error instanceof Error ? error.message : "Có lỗi xảy ra");
@@ -134,12 +195,32 @@ export function TeamForm({ onSuccess, onCancel, editingTeam }: TeamFormProps) {
     }
   }
 
+  // Show loading spinner while fetching team details
+  if (isEditing && isLoadingTeam) {
+    return (
+      <div className="flex justify-center items-center p-8">
+        <LoadingSpinner size="lg" text="Đang tải thông tin đội bóng..." />
+      </div>
+    )
+  }
+
+  const formSubmitHandler = handleSubmit((data) => {
+    console.log("Form submitted through handleSubmit");
+    onSubmit(data);
+  });
+
   return (
-    <form onSubmit={handleSubmit(onSubmit)} className="space-y-4">
+    <form 
+      onSubmit={(e) => {
+        console.log("Form onSubmit event triggered");
+        formSubmitHandler(e);
+      }} 
+      className="space-y-4"
+    >
       <div className="space-y-2">
         <Label htmlFor="group_id">Bảng đấu *</Label>
         <Select
-          value={selectedGroupId.toString()}
+          value={selectedGroupId ? selectedGroupId.toString() : ""}
           onValueChange={(value) => setValue("group_id", parseInt(value))}
         >
           <SelectTrigger className={errors.group_id ? "border-destructive" : ""}>
@@ -174,7 +255,7 @@ export function TeamForm({ onSuccess, onCancel, editingTeam }: TeamFormProps) {
       <div className="space-y-2">
         <Label htmlFor="type">Loại đội *</Label>
         <Select
-          value={watch("type")}
+          value={selectedType || ""}
           onValueChange={(value) => setValue("type", value as "class" | "lecturer" | "guest")}
         >
           <SelectTrigger className={errors.type ? "border-destructive" : ""}>
@@ -226,11 +307,22 @@ export function TeamForm({ onSuccess, onCancel, editingTeam }: TeamFormProps) {
             Hủy
           </Button>
         )}
-        <Button type="submit" disabled={isSubmitting}>
-          {isSubmitting 
-            ? (isEditing ? "Đang cập nhật..." : "Đang tạo...") 
-            : (isEditing ? "Cập nhật đội" : "Tạo đội")
-          }
+        <Button 
+          type="submit" 
+          disabled={isSubmitting}
+          onClick={() => {
+            console.log("Submit button clicked");
+            // Button click event is just for logging, form submission is handled by onSubmit
+          }}
+        >
+          {isSubmitting ? (
+            <div className="flex items-center gap-2">
+              <div className="h-4 w-4 animate-spin rounded-full border-2 border-current border-t-transparent"></div>
+              {isEditing ? "Đang cập nhật..." : "Đang tạo..."}
+            </div>
+          ) : (
+            isEditing ? "Cập nhật đội" : "Tạo đội"
+          )}
         </Button>
       </div>
     </form>

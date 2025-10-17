@@ -98,9 +98,24 @@ export default function TeamsPage() {
   const totalPages = Math.max(1, Math.ceil(filteredTeams.length / pageSize))
 
   const handleFormSuccess = () => {
-    setIsCreateDialogOpen(false)
-    setIsEditDialogOpen(false)
-    setEditingTeam(null)
+    console.log("handleFormSuccess called - closing dialogs and refetching data")
+    
+    // Close dialogs
+    if (isCreateDialogOpen) {
+      setIsCreateDialogOpen(false)
+    }
+    
+    if (isEditDialogOpen) {
+      setIsEditDialogOpen(false)
+    }
+    
+    // Clear editing team
+    if (editingTeam) {
+      setEditingTeam(null)
+    }
+    
+    // Refetch data
+    console.log("Refetching teams data...")
     refetch()
   }
 
@@ -389,9 +404,17 @@ export default function TeamsPage() {
           </DialogHeader>
           <ErrorBoundary>
             <TeamForm 
-              editingTeam={editingTeam || undefined}
+              editingTeam={editingTeam ? {
+                id: editingTeam.id,
+                group_id: editingTeam.group_id,
+                name: editingTeam.name,
+                type: editingTeam.type,
+                description: editingTeam.description || "",
+                logo_url: editingTeam.logo_url || "",
+              } : undefined}
               onSuccess={handleFormSuccess} 
               onCancel={() => {
+                console.log("Cancel button clicked");
                 setIsEditDialogOpen(false)
                 setEditingTeam(null)
               }} 
